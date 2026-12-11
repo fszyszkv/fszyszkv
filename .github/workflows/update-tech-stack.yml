@@ -1,0 +1,48 @@
+name: Aktualizuj Tech Stack
+
+on:
+  schedule:
+    - cron: "0 4 * * *"
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "scripts/update_stack.py"
+      - ".github/workflows/update-tech-stack.yml"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: tech-stack
+  cancel-in-progress: true
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Pobierz repozytorium
+        uses: actions/checkout@v4
+
+      - name: Ustaw Pythona
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Wygeneruj badge
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_OWNER: ${{ github.repository_owner }}
+        run: python scripts/update_stack.py
+
+      - name: Zapisz zmiany
+        run: |
+          if git diff --quiet -- README.md; then
+            echo "Bez zmian - nic do zrobienia."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add README.md
+          git commit -m "chore: aktualizacja tech stacku"
+          git push
