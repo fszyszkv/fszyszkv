@@ -94,13 +94,14 @@ CATALOG = {
     "Firebase": ("Firebase", "FFCA28", "firebase", "black"),
     "Prisma": ("Prisma", "2D3748", "prisma", "white"),
     "ClickHouse": ("ClickHouse", "FFCC01", "clickhouse", "black"),
+    "Neon": ("Neon", "00E599", "neon", "black"),
 }
 
 # Listy bazowe - zawsze widoczne, w tej kolejności.
 BASE_LANGUAGES = ["Python", "Rust", "JavaScript", "Node.js"]
-BASE_AI = ["OpenAI", "DeepSeek"]
+BASE_AI = ["OpenAI", "DeepSeek", "Gemini"]
 BASE_DEVOPS = ["Docker", "GitHub Actions", "Oracle Cloud", "Render"]
-BASE_DATABASES = ["PostgreSQL"]
+BASE_DATABASES = ["PostgreSQL", "Neon"]
 
 # Tematy (topics) repozytoriów -> technologia z katalogu.
 TOPIC_MAP = {
@@ -184,6 +185,8 @@ TOPIC_MAP = {
     "firebase": "Firebase",
     "prisma": "Prisma",
     "clickhouse": "ClickHouse",
+    "neon": "Neon",
+    "neon-db": "Neon",
 }
 
 LANGUAGE_KEYS = {
@@ -202,7 +205,7 @@ DEVOPS_KEYS = {
 }
 DATABASE_KEYS = {
     "PostgreSQL", "MySQL", "SQLite", "MongoDB", "Redis", "Supabase",
-    "Firebase", "Prisma", "ClickHouse",
+    "Firebase", "Prisma", "ClickHouse", "Neon",
 }
 
 
