@@ -3,12 +3,19 @@
 
 Jak to działa:
   * Lista bazowa (BASE_*) to technologie, które mają być widoczne zawsze.
-  * Języki wykrywane są automatycznie z publicznych repozytoriów (API /languages).
-  * Pozostałe technologie (AI, DevOps, bazy danych) wykrywane są po tematach
-    (topics) repozytoriów, np. topic "postgresql" dodaje badge PostgreSQL.
+  * Języki wykrywane są z publicznych repozytoriów (API /languages) - język
+    trafia na listę, jeśli w dowolnym repozytorium ma sensowny udział.
+  * Pozostałe technologie (AI, DevOps, bazy danych, frameworki) wykrywane są
+    trzema niezależnymi sygnałami:
+      1. topics repozytorium (np. topic "postgresql"),
+      2. pliki charakterystyczne (Dockerfile, docker-compose, prisma/schema.prisma,
+         .github/workflows, vercel.json, render.yaml, *.tf ...),
+      3. treść manifestów, konfiguracji i README (zależności i wzmianki
+         o technologiach, np. "psycopg", "mongodb", "ollama").
   * Nowe pozycje dopisują się same, bez duplikatów.
 """
 
+import base64
 import json
 import os
 import re
@@ -19,8 +26,26 @@ README = "README.md"
 TOKEN = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") or ""
 OWNER = os.environ.get("GH_OWNER", "fszyszkv")
 
-# Język musi stanowić co najmniej tyle procent całego kodu, żeby trafić na listę.
-LANGUAGE_MIN_SHARE = 0.02
+# Język musi stanowić co najmniej tyle procent kodu DANEGO repozytorium,
+# żeby został uznany za używany (dzięki temu wielojęzyczne projekty działają).
+LANGUAGE_MIN_SHARE = 0.05
+
+# Ile plików tekstowych maksymalnie pobieramy z jednego repozytorium.
+MAX_MANIFEST_FILES = 20
+MAX_SOURCE_FILES = 25
+# Maksymalny rozmiar pojedynczego pliku, który analizujemy (bajty).
+MAX_FILE_SIZE = 200_000
+# Maksymalny rozmiar pliku źródłowego branego pod uwagę (bajty).
+MAX_SOURCE_SIZE = 60_000
+# Maksymalna głębokość plików źródłowych (katalogów w ścieżce).
+MAX_SOURCE_DEPTH = 4
+
+# Fragmenty nazw ścieżek, które sugerują istotny plik (bazy, konfiguracja, wejście).
+SOURCE_HINTS = re.compile(
+    r"(db|database|storage|persist|store|schema|migrat|model|entit|client|"
+    r"server|main|app|config|settings|docker|compose|workflow)",
+    re.I,
+)
 
 # ---------------------------------------------------------------------------
 # Katalog technologii: nazwa -> (etykieta, kolor HEX, logo simple-icons, kolor logo)
@@ -194,6 +219,11 @@ LANGUAGE_KEYS = {
     "Java", "Kotlin", "C", "C++", "C#", "Ruby", "PHP", "Dart", "HTML", "CSS",
     "Shell", "Lua", "Haskell", "Elixir", "Scala", "Zig",
 }
+# Frameworki lądują w sekcji "Languages & Frameworks".
+FRAMEWORK_KEYS = {
+    "FastAPI", "React", "Next.js", "Vue", "Django", "Flask", "Svelte",
+    "Tailwind CSS",
+}
 AI_KEYS = {
     "OpenAI", "DeepSeek", "LangChain", "PyTorch", "TensorFlow", "Hugging Face",
     "Anthropic", "Gemini", "Ollama",
@@ -206,6 +236,134 @@ DEVOPS_KEYS = {
 DATABASE_KEYS = {
     "PostgreSQL", "MySQL", "SQLite", "MongoDB", "Redis", "Supabase",
     "Firebase", "Prisma", "ClickHouse", "Neon",
+}
+
+# ---------------------------------------------------------------------------
+# Sygnały wykrywania technologii z plików
+# ---------------------------------------------------------------------------
+
+# Charakterystyczne ścieżki/pliki -> technologia (wysoka pewność).
+FILE_RULES = [
+    (re.compile(r"(^|/)docker-compose[^/]*\.ya?ml$", re.I), "Docker"),
+    (re.compile(r"(^|/)Dockerfile$", re.I), "Docker"),
+    (re.compile(r"(^|/)\.github/workflows/[^/]+\.ya?ml$", re.I), "GitHub Actions"),
+    (re.compile(r"(^|/)prisma/schema\.prisma$", re.I), "Prisma"),
+    (re.compile(r"(^|/)vercel\.json$", re.I), "Vercel"),
+    (re.compile(r"(^|/)render\.ya?ml$", re.I), "Render"),
+    (re.compile(r"\.tf$", re.I), "Terraform"),
+    (re.compile(r"(^|/)Cargo\.toml$", re.I), "Rust"),
+    (re.compile(r"(^|/)go\.mod$", re.I), "Go"),
+    (re.compile(r"(^|/)Package\.swift$", re.I), "Swift"),
+    (re.compile(r"\.xcodeproj/project\.pbxproj$", re.I), "Swift"),
+    (re.compile(r"(^|/)pubspec\.yaml$", re.I), "Dart"),
+    (re.compile(r"(^|/)Gemfile$", re.I), "Ruby"),
+    (re.compile(r"(^|/)composer\.json$", re.I), "PHP"),
+    (re.compile(r"(^|/)requirements[^/]*\.txt$", re.I), "Python"),
+    (re.compile(r"(^|/)pyproject\.toml$", re.I), "Python"),
+    (re.compile(r"(^|/)Pipfile$", re.I), "Python"),
+    (re.compile(r"(^|/)package\.json$", re.I), "Node.js"),
+    (re.compile(r"\.csproj$", re.I), "C#"),
+    (re.compile(r"(^|/)build\.gradle(\.kts)?$", re.I), "Kotlin"),
+]
+
+# Pliki, z których czytamy treść - kolejność = priorytet.
+CONTENT_PATTERNS = [
+    re.compile(r"(^|/)requirements[^/]*\.txt$", re.I),
+    re.compile(r"(^|/)pyproject\.toml$", re.I),
+    re.compile(r"(^|/)package\.json$", re.I),
+    re.compile(r"(^|/)Cargo\.toml$", re.I),
+    re.compile(r"(^|/)go\.mod$", re.I),
+    re.compile(r"(^|/)docker-compose[^/]*\.ya?ml$", re.I),
+    re.compile(r"(^|/)Dockerfile$", re.I),
+    re.compile(r"(^|/)\.env\.example$", re.I),
+    re.compile(r"(^|/)README\.md$", re.I),
+    re.compile(r"(^|/)pubspec\.yaml$", re.I),
+    re.compile(r"(^|/)Gemfile$", re.I),
+    re.compile(r"(^|/)composer\.json$", re.I),
+    re.compile(r"(^|/)Pipfile$", re.I),
+    re.compile(r"\.csproj$", re.I),
+    re.compile(r"(^|/)build\.gradle(\.kts)?$", re.I),
+]
+
+# Słowa kluczowe w treści -> technologia. Klucz to wyrażenie regularne.
+TEXT_KEYWORDS = {
+    "PostgreSQL": r"\b(postgres(?:ql)?|psycopg2?)\b",
+    "MySQL": r"\bmysql\b",
+    "SQLite": r"\bsqlite3?\b",
+    "MongoDB": r"\b(mongodb|mongoose|pymongo)\b",
+    "Redis": r"\bredis\b",
+    "Supabase": r"\bsupabase\b",
+    "Firebase": r"\bfirebase\b",
+    "Prisma": r"\bprisma\b",
+    "ClickHouse": r"\bclickhouse\b",
+    "OpenAI": r"\bopenai\b",
+    "DeepSeek": r"\bdeepseek\b",
+    "LangChain": r"\blangchain\b",
+    "PyTorch": r"\b(pytorch|torch)\b",
+    "TensorFlow": r"\btensorflow\b",
+    "Hugging Face": r"\bhugging\s?face\b",
+    "Anthropic": r"\b(anthropic|claude)\b",
+    "Gemini": r"\bgemini\b",
+    "Ollama": r"\bollama\b",
+    "Docker": r"\b(docker|docker-compose)\b",
+    "Kubernetes": r"\b(kubernetes|k8s)\b",
+    "Terraform": r"\bterraform\b",
+    "Cloudflare": r"\bcloudflare\b",
+    "Vercel": r"\bvercel\b",
+    "Nginx": r"\bnginx\b",
+    "AWS": r"\baws\b",
+    "Azure": r"\bazure\b",
+    "GCP": r"\bgcp\b",
+    "Oracle Cloud": r"\boracle\s?cloud\b",
+    "FastAPI": r"\bfastapi\b",
+    "Django": r"\bdjango\b",
+    "Flask": r"\bflask\b",
+    "React": r"\breact(-dom)?\b",
+    "Next.js": r"\bnext\.?js\b",
+    "Vue": r"\bvue(\.js)?\b",
+    "Svelte": r"\bsvelte\b",
+    "Tailwind CSS": r"\btailwind(css)?\b",
+}
+
+COMPILED_TEXT_KEYWORDS = {k: re.compile(v, re.I) for k, v in TEXT_KEYWORDS.items()}
+
+# Słowa kluczowe szukane w kodzie źródłowym (tylko jednoznaczne techniki,
+# żeby nie łapać przypadkowych słów z komentarzy).
+SOURCE_KEYWORDS = {
+    "PostgreSQL": r"\b(postgres(?:ql)?|psycopg2?)\b",
+    "MySQL": r"\bmysql\b",
+    "SQLite": r"\bsqlite3?\b",
+    "MongoDB": r"\b(mongodb|pymongo|mongoose)\b",
+    "Redis": r"\bredis\b",
+    "Supabase": r"\bsupabase\b",
+    "Firebase": r"\bfirebase\b",
+    "ClickHouse": r"\bclickhouse\b",
+    "OpenAI": r"\bopenai\b",
+    "DeepSeek": r"\bdeepseek\b",
+    "LangChain": r"\blangchain\b",
+    "PyTorch": r"\b(pytorch|torch\.nn)\b",
+    "TensorFlow": r"\btensorflow\b",
+    "Anthropic": r"\b(anthropic|anthropic-version)\b",
+    "Gemini": r"\bgemini\b",
+    "Ollama": r"\bollama\b",
+    "Docker": r"\bdocker\b",
+    "Kubernetes": r"\b(kubernetes|k8s)\b",
+    "Terraform": r"\bterraform\b",
+    "Cloudflare": r"\bcloudflare\b",
+    "Vercel": r"\bvercel\b",
+    "Nginx": r"\bnginx\b",
+    "AWS": r"\b(boto3|aws-sdk)\b",
+    "FastAPI": r"\bfastapi\b",
+    "Django": r"\bdjango\b",
+    "Flask": r"\bflask\b",
+}
+COMPILED_SOURCE_KEYWORDS = {k: re.compile(v, re.I) for k, v in SOURCE_KEYWORDS.items()}
+
+# Rozszerzenia plików źródłowych, które warto przejrzeć.
+SOURCE_EXTENSIONS = {
+    ".py", ".js", ".jsx", ".ts", ".tsx", ".rs", ".swift", ".go", ".rb",
+    ".php", ".java", ".kt", ".kts", ".cs", ".c", ".cc", ".cpp", ".h",
+    ".sh", ".sql", ".toml", ".yml", ".yaml", ".json", ".tf",
 }
 
 
@@ -244,7 +402,7 @@ def badge(key):
 
 
 def category_of(key):
-    if key in LANGUAGE_KEYS:
+    if key in LANGUAGE_KEYS or key in FRAMEWORK_KEYS:
         return "languages"
     if key in AI_KEYS:
         return "ai"
@@ -253,6 +411,98 @@ def category_of(key):
     if key in DATABASE_KEYS:
         return "databases"
     return None
+
+
+def file_text(full_name, path, max_size=MAX_FILE_SIZE):
+    """Zwraca treść pliku (albo pusty string, gdy plik jest za duży/binarny)."""
+    try:
+        data = api(f"/repos/{full_name}/contents/{path}")
+    except urllib.error.HTTPError:
+        return ""
+    if not isinstance(data, dict) or data.get("encoding") != "base64":
+        return ""
+    if data.get("size", 0) > max_size:
+        return ""
+    try:
+        return base64.b64decode(data.get("content") or "").decode("utf-8", "ignore")
+    except (ValueError, TypeError):
+        return ""
+
+
+def scan_repo(repo, detected):
+    """Analizuje pliki repozytorium i dopisuje wykryte technologie."""
+    full_name = repo["full_name"]
+    branch = repo.get("default_branch") or "main"
+
+    try:
+        tree = api(f"/repos/{full_name}/git/trees/{branch}?recursive=1")
+    except urllib.error.HTTPError:
+        return
+
+    paths = [item["path"] for item in tree.get("tree", []) if item.get("type") == "blob"]
+    if not paths:
+        return
+
+    # 1. Reguły oparte o nazwy ścieżek.
+    for path in paths:
+        for pattern, key in FILE_RULES:
+            if pattern.search(path):
+                category = category_of(key)
+                if category:
+                    detected[category].add(key)
+
+    # 2. Treść wybranych plików (manifesty, konfiguracja, README).
+    candidates = []
+    for index, pattern in enumerate(CONTENT_PATTERNS):
+        matches = [p for p in paths if pattern.search(p)]
+        matches.sort(key=lambda p: (p.count("/"), len(p)))
+        candidates.extend((index, p) for p in matches)
+
+    seen = set()
+    fetched = 0
+    for _, path in sorted(candidates):
+        if path in seen:
+            continue
+        seen.add(path)
+        if fetched >= MAX_MANIFEST_FILES:
+            break
+        text = file_text(full_name, path)
+        fetched += 1
+        if not text:
+            continue
+        for key, regex in COMPILED_TEXT_KEYWORDS.items():
+            if regex.search(text):
+                category = category_of(key)
+                if category:
+                    detected[category].add(key)
+
+    # 3. Pliki źródłowe (kod) - wyłapuje np. SQLite używane tylko w kodzie.
+    sources = []
+    for path in paths:
+        if path in seen:
+            continue
+        ext = os.path.splitext(path)[1].lower()
+        if ext not in SOURCE_EXTENSIONS:
+            continue
+        if path.count("/") > MAX_SOURCE_DEPTH:
+            continue
+        sources.append(path)
+    sources.sort(key=lambda p: (0 if SOURCE_HINTS.search(p) else 1, p.count("/"), len(p)))
+
+    fetched_sources = 0
+    for path in sources:
+        if fetched_sources >= MAX_SOURCE_FILES:
+            break
+        seen.add(path)
+        text = file_text(full_name, path, MAX_SOURCE_SIZE)
+        fetched_sources += 1
+        if not text:
+            continue
+        for key, regex in COMPILED_SOURCE_KEYWORDS.items():
+            if regex.search(text):
+                category = category_of(key)
+                if category:
+                    detected[category].add(key)
 
 
 def collect_detected():
@@ -268,7 +518,6 @@ def collect_detected():
             break
         page += 1
 
-    language_bytes = {}
     for repo in repos:
         if repo.get("fork") or repo.get("archived"):
             continue
@@ -285,17 +534,16 @@ def collect_detected():
         try:
             langs = api(f"/repos/{repo['full_name']}/languages")
         except urllib.error.HTTPError:
-            continue
-        for name, size in langs.items():
-            key = name if name in CATALOG else None
-            if key and key in LANGUAGE_KEYS:
-                language_bytes[key] = language_bytes.get(key, 0) + size
+            langs = {}
 
-    total = sum(language_bytes.values())
-    if total:
-        for key, size in language_bytes.items():
-            if size / total >= LANGUAGE_MIN_SHARE:
-                detected["languages"].add(key)
+        total = sum(langs.values())
+        if total:
+            for name, size in langs.items():
+                key = name if name in CATALOG else None
+                if key and key in LANGUAGE_KEYS and size / total >= LANGUAGE_MIN_SHARE:
+                    detected["languages"].add(key)
+
+        scan_repo(repo, detected)
 
     return detected
 

@@ -2,8 +2,11 @@ name: Aktualizuj Tech Stack
 
 on:
   schedule:
-    - cron: "0 4 * * *"
+    # Co 2 godziny - nowe repozytoria trafiają do README bez czekania do nocy.
+    - cron: "0 */2 * * *"
   workflow_dispatch:
+  repository_dispatch:
+    types: [tech-stack-update]
   push:
     branches: [main]
     paths:
@@ -20,6 +23,7 @@ concurrency:
 jobs:
   update:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Pobierz repozytorium
         uses: actions/checkout@v4
