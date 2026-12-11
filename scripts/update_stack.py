@@ -99,7 +99,7 @@ CATALOG = {
 
 # Listy bazowe - zawsze widoczne, w tej kolejności.
 BASE_LANGUAGES = ["Python", "Rust", "JavaScript", "Node.js"]
-BASE_AI = ["OpenAI", "DeepSeek", "Gemini"]
+BASE_AI = ["OpenAI", "DeepSeek", "Gemini", "Ollama"]
 BASE_DEVOPS = ["Docker", "GitHub Actions", "Oracle Cloud", "Render"]
 BASE_DATABASES = ["PostgreSQL", "Neon"]
 
