@@ -126,7 +126,7 @@ CATALOG = {
 BASE_LANGUAGES = ["Python", "Rust", "JavaScript", "Node.js"]
 BASE_AI = ["OpenAI", "DeepSeek", "Gemini", "Ollama"]
 BASE_DEVOPS = ["Docker", "GitHub Actions", "Oracle Cloud", "Render"]
-BASE_DATABASES = ["PostgreSQL", "Neon"]
+BASE_DATABASES = ["PostgreSQL", "Neon", "MongoDB"]
 
 # Tematy (topics) repozytoriów -> technologia z katalogu.
 TOPIC_MAP = {
